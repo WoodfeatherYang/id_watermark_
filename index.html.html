@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <!-- 嚴格鎖定零對外連線：禁止任何外部腳本、樣式與網路請求 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none';">
+  <title>離線證件浮水印工具（零連線・去EXIF）</title>
+  <style>
+    :root {
+      --bg: #f4f3ef;
+      --card: #ffffff;
+      --text: #22252a;
+      --muted: #606770;
+      --border: #dcdad3;
+      --accent: #2c4a52;
+      --accent-hover: #1f363d;
+      --danger: #a83232;
+      --ok-bg: #e7f3ec;
+      --ok-text: #1b5e38;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 14px 12px 40px;
+      font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 680px; margin: 0 auto; }
+    header { margin-bottom: 12px; }
+    h1 { font-size: 1.2rem; margin: 0 0 6px; letter-spacing: 0.02em; }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e5e8e6;
+      color: #2f433d;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .upload-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, background 0.15s;
+    }
+    .btn:active { opacity: 0.8; }
+    .btn-primary { background: var(--accent); color: #fff; flex: 1; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-outline { background: #fff; color: var(--text); border-color: var(--border); }
+    .btn-danger { background: #fff; color: var(--danger); border-color: #e4c2c2; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    #fileInput { display: none; }
+
+    .preview-box {
+      margin-top: 12px;
+      background: #e9e7e0;
+      border: 1px dashed #bdb9ae;
+      border-radius: 8px;
+      min-height: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    .preview-placeholder {
+      color: var(--muted);
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 24px 16px;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 55vh;
+      height: auto;
+      display: none;
+    }
+    .meta-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.88rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    label span.val { font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
+    textarea, select {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-family: inherit;
+      background: #faf9f6;
+      color: var(--text);
+    }
+    textarea { resize: vertical; min-height: 60px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip {
+      font-size: 0.78rem;
+      padding: 4px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #f7f6f2;
+      color: var(--text);
+      cursor: pointer;
+    }
+    input[type="range"] {
+      width: 100%;
+      height: 28px;
+      accent-color: var(--accent);
+      margin: 0;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 460px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .swatches { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .swatch {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 2px solid #ccc;
+      cursor: pointer;
+      padding: 0;
+    }
+    .swatch.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.9rem;
+      margin-top: 8px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+    .result-box {
+      display: none;
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      font-size: 0.86rem;
+    }
+    .result-box img {
+      display: block;
+      max-width: 100%;
+      margin-top: 10px;
+      border-radius: 6px;
+      border: 1px solid #b8d8c5;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>離線證件浮水印工具</h1>
+      <div class="badges">
+        <span class="badge">CSP 強制零連線</span>
+        <span class="badge">純本機 Canvas 運算</span>
+        <span class="badge">匯出自動清除 EXIF</span>
+      </div>
+    </header>
+
+    <!-- 1. 選圖與預覽 -->
+    <section class="card">
+      <div class="upload-row">
+        <label for="fileInput" class="btn btn-primary" style="margin:0;">選擇證件照片</label>
+        <input type="file" id="fileInput" accept="image/*">
+        <button type="button" id="rotateBtn" class="btn btn-outline" disabled>旋轉 90°</button>
+        <button type="button" id="clearBtn" class="btn btn-danger" disabled>清除</button>
+      </div>
+
+      <div class="preview-box" id="previewBox">
+        <div class="preview-placeholder" id="placeholder">
+          請先開啟手機飛航模式後再選取照片<br>
+          圖片僅存於瀏覽器記憶體，關閉分頁即清空
+        </div>
+        <canvas id="previewCanvas"></canvas>
+      </div>
+      <div class="meta-bar" id="metaBar">
+        <span id="dimInfo">尚未載入圖片</span>
+        <span id="statusInfo">就緒</span>
+      </div>
+    </section>
+
+    <!-- 2. 浮水印參數設定 -->
+    <section class="card">
+      <div class="field">
+        <label for="wmText">浮水印文字（可換行）</label>
+        <textarea id="wmText"></textarea>
+        <div class="chips">
+          <button type="button" class="chip" data-tpl="contest">文學獎／比賽查驗</button>
+          <button type="button" class="chip" data-tpl="bank">銀行／開戶核驗</button>
+          <button type="button" class="chip" data-tpl="rent">租屋簽約專用</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="opacity">透明度 <span class="val" id="opacityVal">30%</span></label>
+          <input type="range" id="opacity" min="8" max="75" value="30">
+        </div>
+        <div class="field">
+          <label for="fontSize">字體大小 <span class="val" id="fontSizeVal">3.2%</span></label>
+          <input type="range" id="fontSize" min="15" max="70" value="32">
+        </div>
+        <div class="field">
+          <label for="spacing">排列間距 <span class="val" id="spacingVal">適中</span></label>
+          <input type="range" id="spacing" min="10" max="60" value="26">
+        </div>
+        <div class="field">
+          <label for="angle">傾斜角度 <span class="val" id="angleVal">-30°</span></label>
+          <input type="range" id="angle" min="-60" max="60" value="-30">
+        </div>
+      </div>
+
+      <div class="field">
+        <label>文字顏色</label>
+        <div class="swatches" id="swatches">
+          <button type="button" class="swatch active" data-color="#4a4a4a" style="background:#4a4a4a;" title="中性深灰"></button>
+          <button type="button" class="swatch" data-color="#b71c1c" style="background:#b71c1c;" title="防偽暗紅"></button>
+          <button type="button" class="swatch" data-color="#1b3b6f" style="background:#1b3b6f;" title="深海軍藍"></button>
+          <button type="button" class="swatch" data-color="#111111" style="background:#111111;" title="純黑"></button>
+          <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff;" title="純白"></button>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="strokeToggle" checked>
+          雙色極細描邊（避免在深淺證件底紋上吃字）
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="antiAiToggle" checked>
+          加入極細防 AI 消除干擾波紋
+        </label>
+      </div>
+    </section>
+
+    <!-- 3. 匯出控制 -->
+    <section class="card">
+      <div class="grid-2" style="margin-bottom: 12px;">
+        <div class="field" style="margin:0;">
+          <label for="maxEdge">輸出長邊上限</label>
+          <select id="maxEdge">
+            <option value="1200">1200 px（防翻拍推薦）</option>
+            <option value="1600" selected>1600 px（清晰與防偽平衡）</option>
+            <option value="2000">2000 px（高清晰）</option>
+            <option value="0">維持原圖尺寸</option>
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label for="quality">JPG 壓縮品質 <span class="val" id="qualityVal">85%</span></label>
+          <input type="range" id="quality" min="60" max="95" value="85">
+        </div>
+      </div>
+
+      <button type="button" id="exportBtn" class="btn btn-primary" style="width:100%;" disabled>
+        匯出無 EXIF 平面化 JPG
+      </button>
+
+      <div class="result-box" id="resultBox">
+        <div id="resultMsg"></div>
+        <img id="resultImg" alt="已去 EXIF 的成品預覽圖">
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const el = {
+        fileInput: document.getElementById('fileInput'),
+        rotateBtn: document.getElementById('rotateBtn'),
+        clearBtn: document.getElementById('clearBtn'),
+        exportBtn: document.getElementById('exportBtn'),
+        canvas: document.getElementById('previewCanvas'),
+        placeholder: document.getElementById('placeholder'),
+        dimInfo: document.getElementById('dimInfo'),
+        statusInfo: document.getElementById('statusInfo'),
+        wmText: document.getElementById('wmText'),
+        opacity: document.getElementById('opacity'),
+        opacityVal: document.getElementById('opacityVal'),
+        fontSize: document.getElementById('fontSize'),
+        fontSizeVal: document.getElementById('fontSizeVal'),
+        spacing: document.getElementById('spacing'),
+        spacingVal: document.getElementById('spacingVal'),
+        angle: document.getElementById('angle'),
+        angleVal: document.getElementById('angleVal'),
+        swatches: document.getElementById('swatches'),
+        strokeToggle: document.getElementById('strokeToggle'),
+        antiAiToggle: document.getElementById('antiAiToggle'),
+        maxEdge: document.getElementById('maxEdge'),
+        quality: document.getElementById('quality'),
+        qualityVal: document.getElementById('qualityVal'),
+        resultBox: document.getElementById('resultBox'),
+        resultMsg: document.getElementById('resultMsg'),
+        resultImg: document.getElementById('resultImg')
+      };
+
+      let loadedImg = null;
+      let currentRotation = 0;
+      let currentColor = '#4a4a4a';
+      let lastExportUrl = null;
+      let renderScheduled = false;
+
+      // 取得今日日期 YYYY/MM/DD
+      function getTodayStr() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}/${m}/${day}`;
+      }
+
+      // 預設浮水印文字
+      function setTemplate(type) {
+        const today = getTodayStr();
+        const map = {
+          contest: `僅供【單位／活動名稱】報名及身分查驗使用，他用無效 ${today}`,
+          bank: `僅供【銀行名稱】辦理【業務名稱】使用，他用無效 ${today}`,
+          rent: `僅供租賃契約身分核對使用，禁止複印轉作他用 ${today}`
+        };
+        el.wmText.value = map[type] || map.contest;
+        scheduleRender();
+      }
+      setTemplate('contest');
+
+      // 計算縮放與旋轉後的目標尺寸
+      function computeTargetDims(img, rotation, maxEdge) {
+        const origW = img.naturalWidth;
+        const origH = img.naturalHeight;
+        const scale = (maxEdge > 0) ? Math.min(1, maxEdge / Math.max(origW, origH)) : 1;
+        const drawW = Math.max(1, Math.round(origW * scale));
+        const drawH = Math.max(1, Math.round(origH * scale));
+        const swapped = (rotation % 180 !== 0);
+        return {
+          drawW,
+          drawH,
+          outW: swapped ? drawH : drawW,
+          outH: swapped ? drawW : drawH
+        };
+      }
+
+      // 核心繪圖函式（同時用於預覽與正式匯出）
+      function renderToCanvas(targetCanvas, maxEdgeOverride) {
+        if (!loadedImg) return;
+        const maxEdge = (typeof maxEdgeOverride === 'number')
+          ? maxEdgeOverride
+          : parseInt(el.maxEdge.value, 10);
+
+        const { drawW, drawH, outW, outH } = computeTargetDims(loadedImg, currentRotation, maxEdge);
+        targetCanvas.width = outW;
+        targetCanvas.height = outH;
+
+        const ctx = targetCanvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
+        // 1. 繪製旋轉後的底圖（白底防透明 PNG 變黑）
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+
+        ctx.save();
+        ctx.translate(outW / 2, outH / 2);
+        ctx.rotate((currentRotation * Math.PI) / 180);
+        ctx.drawImage(loadedImg, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
+
+        // 2. 繪製滿版斜紋浮水印
+        const rawText = el.wmText.value.trim();
+        if (!rawText) return;
+
+        const lines = rawText.split('\n').filter(Boolean);
+        const longEdge = Math.max(outW, outH);
+        const fontRatio = parseInt(el.fontSize.value, 10) / 1000; // 0.015 ~ 0.070
+        const fontPx = Math.max(12, Math.round(longEdge * fontRatio));
+        const alpha = parseInt(el.opacity.value, 10) / 100;
+        const angleRad = (parseInt(el.angle.value, 10) * Math.PI) / 180;
+        const spaceFactor = parseInt(el.spacing.value, 10) / 10; // 1.0 ~ 6.0
+
+        ctx.save();
+        ctx.translate(outW / 2, outH / 2);
+        ctx.rotate(angleRad);
+
+        const diag = Math.hypot(outW, outH);
+        const halfDiag = diag / 2;
+
+        // 2a. 可選：防 AI 消除極細波紋干擾線
+        if (el.antiAiToggle.checked) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0.06, alpha * 0.45);
+          ctx.strokeStyle = currentColor;
+          ctx.lineWidth = Math.max(1, fontPx * 0.055);
+          const waveStep = fontPx * (spaceFactor * 1.15);
+          const amp = fontPx * 0.35;
+          const freq = (Math.PI * 2) / (fontPx * 6);
+          for (let y = -halfDiag; y <= halfDiag; y += waveStep) {
+            ctx.beginPath();
+            for (let x = -halfDiag; x <= halfDiag; x += Math.max(8, fontPx * 0.5)) {
+              const wy = y + Math.sin(x * freq) * amp;
+              if (x === -halfDiag) ctx.moveTo(x, wy);
+              else ctx.lineTo(x, wy);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 2b. 重複錯位文字鋪滿整個對角線範圍
+        ctx.font = `600 ${fontPx}px system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha = alpha;
+
+        let maxLineW = 0;
+        for (const line of lines) {
+          const w = ctx.measureText(line).width;
+          if (w > maxLineW) maxLineW = w;
+        }
+
+        const lineH = fontPx * 1.35;
+        const blockH = lines.length * lineH;
+        const stepX = maxLineW + fontPx * (spaceFactor * 1.1);
+        const stepY = blockH + fontPx * (spaceFactor * 1.25);
+
+        const useStroke = el.strokeToggle.checked;
+        const isLightColor = currentColor.toLowerCase() === '#ffffff';
+        ctx.fillStyle = currentColor;
+        if (useStroke) {
+          ctx.strokeStyle = isLightColor ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.75)';
+          ctx.lineWidth = Math.max(1, fontPx * 0.07);
+          ctx.lineJoin = 'round';
+        }
+
+        let rowIndex = 0;
+        for (let y = -halfDiag - stepY; y <= halfDiag + stepY; y += stepY) {
+          const offsetX = (rowIndex % 2 === 1) ? stepX / 2 : 0;
+          for (let x = -halfDiag - stepX; x <= halfDiag + stepX; x += stepX) {
+            const cx = x + offsetX;
+            const startY = y - ((lines.length - 1) * lineH) / 2;
+            for (let i = 0; i < lines.length; i++) {
+              const ly = startY + i * lineH;
+              if (useStroke) ctx.strokeText(lines[i], cx, ly);
+              ctx.fillText(lines[i], cx, ly);
+            }
+          }
+          rowIndex++;
+        }
+
+        ctx.restore();
+      }
+
+      function scheduleRender() {
+        if (!loadedImg || renderScheduled) return;
+        renderScheduled = true;
+        requestAnimationFrame(() => {
+          renderScheduled = false;
+          // 預覽限制在 1200px 內以確保手機即時滑動流暢
+          renderToCanvas(el.canvas, 1200);
+          const exportMax = parseInt(el.maxEdge.value, 10);
+          const { outW, outH } = computeTargetDims(loadedImg, currentRotation, exportMax);
+          el.dimInfo.textContent = `原圖 ${loadedImg.naturalWidth}×${loadedImg.naturalHeight} → 匯出 ${outW}×${outH}`;
+        });
+      }
+
+      // 掃描輸出 JPG 二進位結構，實測是否含有 APP1 Exif 區段
+      function detectExifHeader(arrayBuffer) {
+        const view = new DataView(arrayBuffer);
+        if (view.byteLength < 4 || view.getUint16(0, false) !== 0xFFD8) return false;
+        let offset = 2;
+        while (offset + 3 < view.byteLength) {
+          if (view.getUint8(offset) !== 0xFF) break;
+          const marker = view.getUint8(offset + 1);
+          if (marker === 0xDA || marker === 0xD9) break;
+          if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            offset += 2;
+            continue;
+          }
+          const len = view.getUint16(offset + 2, false);
+          if (len < 2) break;
+          if (marker === 0xE1 && offset + 8 <= view.byteLength) {
+            const sig =
+              view.getUint8(offset + 4) === 0x45 && // E
+              view.getUint8(offset + 5) === 0x78 && // x
+              view.getUint8(offset + 6) === 0x69 && // i
+              view.getUint8(offset + 7) === 0x66;   // f
+            if (sig) return true;
+          }
+          offset += 2 + len;
+        }
+        return false;
+      }
+
+      function revokeExportUrl() {
+        if (lastExportUrl) {
+          URL.revokeObjectURL(lastExportUrl);
+          lastExportUrl = null;
+        }
+      }
+
+      // 載入圖片
+      el.fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const objUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(objUrl);
+          loadedImg = img;
+          currentRotation = 0;
+          el.placeholder.style.display = 'none';
+          el.canvas.style.display = 'block';
+          el.rotateBtn.disabled = false;
+          el.clearBtn.disabled = false;
+          el.exportBtn.disabled = false;
+          el.resultBox.style.display = 'none';
+          el.statusInfo.textContent = '已載入本機記憶體';
+          scheduleRender();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          el.statusInfo.textContent = '無法讀取此圖片格式';
+        };
+        img.src = objUrl;
+      });
+
+      // 旋轉 90 度
+      el.rotateBtn.addEventListener('click', () => {
+        if (!loadedImg) return;
+        currentRotation = (currentRotation + 90) % 360;
+        scheduleRender();
+      });
+
+      // 清空畫面與記憶體
+      el.clearBtn.addEventListener('click', () => {
+        loadedImg = null;
+        currentRotation = 0;
+        el.fileInput.value = '';
+        const ctx = el.canvas.getContext('2d');
+        ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
+        el.canvas.width = 1;
+        el.canvas.height = 1;
+        el.canvas.style.display = 'none';
+        el.placeholder.style.display = 'block';
+        el.rotateBtn.disabled = true;
+        el.clearBtn.disabled = true;
+        el.exportBtn.disabled = true;
+        el.resultBox.style.display = 'none';
+        el.resultImg.removeAttribute('src');
+        revokeExportUrl();
+        el.dimInfo.textContent = '尚未載入圖片';
+        el.statusInfo.textContent = '已清空記憶體';
+      });
+
+      // 模板按鈕
+      document.querySelectorAll('.chip').forEach((btn) => {
+        btn.addEventListener('click', () => setTemplate(btn.dataset.tpl));
+      });
+
+      // 顏色切換
+      el.swatches.addEventListener('click', (e) => {
+        const btn = e.target.closest('.swatch');
+        if (!btn) return;
+        document.querySelectorAll('.swatch').forEach((s) => s.classList.remove('active'));
+        btn.classList.add('active');
+        currentColor = btn.dataset.color;
+        scheduleRender();
+      });
+
+      // 參數即時更新
+      function updateLabels() {
+        el.opacityVal.textContent = `${el.opacity.value}%`;
+        el.fontSizeVal.textContent = `${(parseInt(el.fontSize.value, 10) / 10).toFixed(1)}%`;
+        const sp = parseInt(el.spacing.value, 10);
+        el.spacingVal.textContent = sp < 20 ? '緊密' : sp > 36 ? '寬鬆' : '適中';
+        el.angleVal.textContent = `${el.angle.value}°`;
+        el.qualityVal.textContent = `${el.quality.value}%`;
+      }
+      updateLabels();
+
+      ['input', 'change'].forEach((evt) => {
+        [el.wmText, el.opacity, el.fontSize, el.spacing, el.angle, el.strokeToggle, el.antiAiToggle, el.maxEdge, el.quality]
+          .forEach((node) => {
+            node.addEventListener(evt, () => {
+              updateLabels();
+              scheduleRender();
+            });
+          });
+      });
+
+      // 匯出無 EXIF 的平面化 JPG
+      el.exportBtn.addEventListener('click', () => {
+        if (!loadedImg) return;
+        el.statusInfo.textContent = '正在重新編碼 JPG...';
+
+        const offscreen = document.createElement('canvas');
+        renderToCanvas(offscreen);
+        const q = parseInt(el.quality.value, 10) / 100;
+
+        offscreen.toBlob(async (blob) => {
+          if (!blob) {
+            el.statusInfo.textContent = '匯出失敗';
+            return;
+          }
+
+          // 直接讀取記憶體 ArrayBuffer 檢驗 EXIF（不觸發網路 fetch）
+          const buf = await blob.arrayBuffer();
+          const hasExif = detectExifHeader(buf);
+          const kb = (blob.size / 1024).toFixed(1);
+
+          revokeExportUrl();
+          lastExportUrl = URL.createObjectURL(blob);
+
+          const now = new Date();
+          const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+          const filename = `id_watermarked_${stamp}.jpg`;
+
+          // 觸發自動下載
+          const a = document.createElement('a');
+          a.href = lastExportUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+
+          // 同時提供長按儲存備案（相容部分限制下載的行動端檔案檢視器）
+          el.resultImg.src = lastExportUrl;
+          el.resultMsg.innerHTML =
+            `<strong>已生成平面化 JPG（${kb} KB）</strong><br>` +
+            `二進位標頭驗證：<strong>${hasExif ? '偵測到 EXIF' : '未含 EXIF／GPS 標記'}</strong><br>` +
+            `若手機未自動下載，可直接<strong>長按下方圖片儲存</strong>，完成後請點上方「清除」。`;
+          el.resultBox.style.display = 'block';
+          el.statusInfo.textContent = '匯出完成';
+        }, 'image/jpeg', q);
+      });
+    })();
+  </script>
+</body>
+</html>
